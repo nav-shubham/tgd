@@ -62,10 +62,12 @@ class DownloadFlow:
         tdl_client: TdlClient,
         config_manager: ConfigManager,
         dry_run: bool = False,
+        takeout: bool = False,
     ) -> None:
         self.tdl_client = tdl_client
         self.config_manager = config_manager
         self.dry_run = dry_run
+        self.takeout = takeout
 
     def get_destination_folder(self, chat: ChatInfo) -> Path:
         """Construct <download_root>/<sanitized_channel_name>/."""
@@ -391,6 +393,7 @@ class DownloadFlow:
             skip_same=True,
             resume=True,
             include_exts=include_exts,
+            takeout=self.takeout,
         )
 
         cmd_display = " ".join(f'"{a}"' if " " in a else a for a in cmd_args)
@@ -552,6 +555,7 @@ class DownloadFlow:
             namespace=namespace,
             skip_same=True,
             resume=True,
+            takeout=self.takeout,
         )
 
         cmd_display = " ".join(f'"{a}"' if " " in a else a for a in cmd_args)
@@ -589,6 +593,7 @@ class DownloadFlow:
             namespace=namespace,
             skip_same=True,
             resume=True,
+            takeout=self.takeout,
         )
 
         cmd_display = " ".join(f'"{a}"' if " " in a else a for a in cmd_args)

@@ -1,7 +1,9 @@
 """Tests for tdl_client parser, error mapping, and command building."""
 
+import io
 import json
 from pathlib import Path
+import subprocess
 import pytest
 
 from tgd.config import ConfigManager
@@ -99,3 +101,62 @@ def test_build_dl_command() -> None:
     assert "--skip-same" in cmd
     assert "--continue" in cmd
     assert "-i" in cmd and "mp4,mkv" in cmd
+    assert "--takeout" not in cmd
+
+    cmd_takeout = client.build_dl_command(
+        url="https://t.me/c/4418408088/4323",
+        dest_dir=Path("D:/Downloads/Telegram"),
+        namespace="default",
+        takeout=True,
+    )
+    assert "--takeout" in cmd_takeout
+
+
+def test_download_stream_cdn_redirect_retries_with_takeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mgr = ConfigManager(data_dir=tmp_path / "data")
+    try:
+        client = TdlClient(config_manager=mgr)
+        tdl_log = tmp_path / "latest.log"
+        tdl_log.write_text("previous log line\n", encoding="utf-8")
+        client.tdl_log_path = tdl_log
+
+        calls: list[list[str]] = []
+
+        class FakeProc:
+            def __init__(self, cmd: list[str]) -> None:
+                self.cmd = cmd
+                self.returncode = 0
+                self.terminated = False
+                if "--takeout" in cmd:
+                    self.stdout = io.StringIO("Cyber Dost(4418408088):4323 ... done! [1.26 GB in 10s]\n")
+                else:
+                    # Simulate tdl logging CDN redirect while stdout stalls
+                    with open(tdl_log, "a", encoding="utf-8") as f:
+                        f.write('2026-12-11 07:07:03\tERROR\tdl\tDownload error\t{"error": "redirect to CDN DC 201"}\n')
+                    self.stdout = io.StringIO("Cyber Dost(4418408088):4323 -~ ...  0.0% [0 B in 1s; 0 B/s]\n")
+
+            def terminate(self) -> None:
+                self.terminated = True
+                self.returncode = 1
+
+            def kill(self) -> None:
+                self.terminated = True
+                self.returncode = 1
+
+            def wait(self, timeout: float | None = None) -> int:
+                return self.returncode
+
+        def fake_popen(cmd: list[str], **kwargs: object) -> FakeProc:
+            calls.append(list(cmd))
+            return FakeProc(cmd)
+
+        monkeypatch.setattr(subprocess, "Popen", fake_popen)
+
+        summary = client.download_stream(["tdl", "dl", "-u", "https://t.me/c/4418408088/4323"])
+        assert len(calls) == 2
+        assert "--takeout" not in calls[0]
+        assert "--takeout" in calls[1]
+        assert summary.downloaded == 1
+        assert summary.failed == 0
+    finally:
+        mgr.close()

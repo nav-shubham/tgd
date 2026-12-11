@@ -11,7 +11,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 import json
 import logging
+import os
 from pathlib import Path
+import queue
 import re
 import shutil
 import subprocess
@@ -133,6 +135,7 @@ class TdlClient:
     def __init__(self, config_manager: ConfigManager | None = None) -> None:
         self.config_manager = config_manager or ConfigManager()
         self.tdl_bin = self._find_tdl_bin()
+        self.tdl_log_path = Path.home() / ".tdl" / "log" / "latest.log"
 
     def _find_tdl_bin(self) -> str:
         found = shutil.which("tdl")
@@ -419,6 +422,29 @@ class TdlClient:
             json.dump(filtered_data, f, ensure_ascii=False)
         return filtered_path
 
+    def _get_tdl_log_offset(self) -> int:
+        """Return current byte size of tdl's latest.log, or 0 if unavailable."""
+        try:
+            if self.tdl_log_path.is_file():
+                return self.tdl_log_path.stat().st_size
+        except OSError:
+            pass
+        return 0
+
+    def _read_tdl_log_since(self, offset: int) -> str:
+        """Read text appended to tdl's latest.log since byte offset."""
+        try:
+            if not self.tdl_log_path.is_file():
+                return ""
+            size = self.tdl_log_path.stat().st_size
+            if size <= offset:
+                return ""
+            with open(self.tdl_log_path, "r", encoding="utf-8", errors="replace") as f:
+                f.seek(offset)
+                return f.read()
+        except OSError:
+            return ""
+
     def build_dl_command(
         self,
         export_file: Path | None = None,
@@ -429,6 +455,7 @@ class TdlClient:
         resume: bool = True,
         include_exts: list[str] | None = None,
         exclude_exts: list[str] | None = None,
+        takeout: bool = False,
     ) -> list[str]:
         """Construct the exact tdl dl command line arguments."""
         args = [self.tdl_bin, "dl", "-n", namespace]
@@ -446,6 +473,8 @@ class TdlClient:
             args.extend(["-i", ",".join(include_exts)])
         if exclude_exts:
             args.extend(["-e", ",".join(exclude_exts)])
+        if takeout:
+            args.append("--takeout")
         return args
 
     def download_stream(
@@ -458,17 +487,20 @@ class TdlClient:
         """Stream download progress live to stdout and retry on failure."""
         lock = _get_namespace_lock(namespace)
         summary = DownloadSummary()
+        current_cmd = list(cmd_args)
+        cdn_fallback_used = False
 
         with lock:
             attempt = 0
             while attempt < max_retries:
                 attempt += 1
-                logger.info(f"Download attempt {attempt}/{max_retries}: {' '.join(cmd_args)}")
+                logger.info(f"Download attempt {attempt}/{max_retries}: {' '.join(current_cmd)}")
+                log_offset = self._get_tdl_log_offset()
 
                 try:
-                    # Stream live output to user terminal
+                    # Stream live output to user terminal via reader thread so stalled CDN redirects can be detected
                     proc = subprocess.Popen(
-                        cmd_args,
+                        current_cmd,
                         stdout=subprocess.PIPE,
                         stderr=subprocess.STDOUT,
                         text=True,
@@ -477,16 +509,73 @@ class TdlClient:
                         bufsize=1,
                     )
 
+                    line_queue: queue.Queue[str | None] = queue.Queue()
+
+                    def _pump_stdout() -> None:
+                        try:
+                            if proc.stdout:
+                                for line in proc.stdout:
+                                    line_queue.put(line)
+                        finally:
+                            line_queue.put(None)
+
+                    reader = threading.Thread(target=_pump_stdout, daemon=True)
+                    reader.start()
+
                     output_lines: list[str] = []
-                    if proc.stdout:
-                        for line in proc.stdout:
-                            # Print live line to terminal
-                            sys.stdout.write(line)
+                    cdn_redirect_detected = False
+                    last_log_check = 0.0
+
+                    while True:
+                        try:
+                            item = line_queue.get(timeout=1.0)
+                        except queue.Empty:
+                            item = ""
+
+                        if item is None:
+                            break
+
+                        if item:
+                            sys.stdout.write(item)
                             sys.stdout.flush()
-                            output_lines.append(line)
+                            output_lines.append(item)
+
+                        if not cdn_fallback_used and "--takeout" not in current_cmd:
+                            now = time.monotonic()
+                            if "redirect to CDN DC" in item or (now - last_log_check >= 1.0):
+                                last_log_check = now
+                                new_log = self._read_tdl_log_since(log_offset)
+                                if "redirect to CDN DC" in item or "redirect to CDN DC" in new_log:
+                                    cdn_redirect_detected = True
+                                    logger.warning("Detected Telegram CDN DC redirect; switching to --takeout.")
+                                    print("\n[CDN Redirect] Telegram redirected download to a CDN DC. Retrying with --takeout...")
+                                    proc.terminate()
+                                    try:
+                                        proc.wait(timeout=3)
+                                    except subprocess.TimeoutExpired:
+                                        proc.kill()
+                                        proc.wait()
+                                    break
+
+                    reader.join(timeout=1.0)
+                    if cdn_redirect_detected:
+                        cdn_fallback_used = True
+                        current_cmd.append("--takeout")
+                        attempt -= 1
+                        continue
 
                     proc.wait()
                     full_output = "".join(output_lines)
+
+                    if not cdn_fallback_used and "--takeout" not in current_cmd:
+                        new_log = self._read_tdl_log_since(log_offset)
+                        if "redirect to CDN DC" in full_output or "redirect to CDN DC" in new_log:
+                            logger.warning("Detected Telegram CDN DC redirect; switching to --takeout.")
+                            print("\n[CDN Redirect] Telegram redirected download to a CDN DC. Retrying with --takeout...")
+                            cdn_fallback_used = True
+                            current_cmd.append("--takeout")
+                            attempt -= 1
+                            continue
 
                     # Check for rate limit
                     flood_match = re.search(r"FLOOD_WAIT_(\d+)", full_output, re.IGNORECASE)

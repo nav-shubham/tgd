@@ -63,6 +63,11 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help="Telegram account namespace (default: auto-detected or active).",
     )
+    parser.add_argument(
+        "--takeout",
+        action="store_true",
+        help="Use a Telegram takeout session for downloads (helps bypass CDN DC redirects).",
+    )
     return parser.parse_args()
 
 
@@ -77,6 +82,7 @@ def main() -> None:
         tdl_client=tdl_client,
         config_manager=config_manager,
         dry_run=args.dry_run,
+        takeout=args.takeout,
     )
     backup_manager = BackupManager(
         tdl_client=tdl_client,
