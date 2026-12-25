@@ -71,8 +71,7 @@ class DownloadFlow:
 
     def get_destination_folder(self, chat: ChatInfo) -> Path:
         """Construct <download_root>/<sanitized_channel_name>/."""
-        cfg = self.config_manager.get_config()
-        root = Path(cfg.get("download_root", "D:/Downloads/Telegram"))
+        root = self.config_manager.get_download_root()
         folder_name = sanitize_filename(chat.visible_name or chat.username or f"chat_{chat.id}")
         dest = root / folder_name
         dest.mkdir(parents=True, exist_ok=True)
@@ -583,8 +582,7 @@ class DownloadFlow:
 
     def download_single_link(self, link: str, namespace: str) -> None:
         """Directly download a single message link."""
-        cfg = self.config_manager.get_config()
-        dest_dir = Path(cfg.get("download_root", "D:/Downloads/Telegram"))
+        dest_dir = self.config_manager.get_download_root()
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         cmd_args = self.tdl_client.build_dl_command(

@@ -12,9 +12,87 @@ import tempfile
 import time
 from typing import Any
 
-# Primary data folder: strictly on D: (never C:)
-DEFAULT_DATA_DIR = Path("D:/tgd_data")
-DEFAULT_DOWNLOAD_ROOT = Path("D:/Downloads/Telegram")
+# Primary data and shared paths (relative to project location on the shared drive)
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_DRIVE_ROOT = PROJECT_ROOT.parents[1]
+DEFAULT_DATA_DIR = _DRIVE_ROOT / "tgd_data"
+DEFAULT_DOWNLOAD_ROOT_REL = "../../downloads/Telegram"
+DEFAULT_DOWNLOAD_ROOT = (PROJECT_ROOT / DEFAULT_DOWNLOAD_ROOT_REL).resolve()
+TDL_STORAGE_BASE_DIR = PROJECT_ROOT / "data" / "tdl"
+WINDOWS_ABS_PATH_RE = re.compile(r"^[a-zA-Z]:[\\/]")
+
+
+def get_os_name() -> str:
+    """Return canonical OS folder name used for per-OS tdl storage."""
+    return "windows" if sys.platform == "win32" else "linux"
+
+
+def get_tdl_storage_dir(os_name: str | None = None) -> Path:
+    """Return the per-OS tdl bolt storage directory inside the project."""
+    target_os = os_name or get_os_name()
+    return TDL_STORAGE_BASE_DIR / target_os
+
+
+def is_on_shared_drive(path: Path) -> bool:
+    """Return True if path resides on the same drive/mount root as the project."""
+    try:
+        resolved = path.resolve()
+        drive_root = _DRIVE_ROOT.resolve()
+        resolved.relative_to(drive_root)
+        return True
+    except (ValueError, OSError):
+        return False
+
+
+def _find_case_insensitive_path(base: Path, parts: list[str]) -> Path:
+    """Resolve child path components matching existing on-disk casing when possible."""
+    current = base
+    for part in parts:
+        exact = current / part
+        if exact.exists():
+            current = exact
+            continue
+        matched: Path | None = None
+        if current.is_dir():
+            part_l = part.lower()
+            try:
+                for entry in current.iterdir():
+                    if entry.name.lower() == part_l:
+                        matched = entry
+                        break
+            except OSError:
+                pass
+        current = matched if matched is not None else exact
+    return current
+
+
+def resolve_download_root(raw_path: str | Path | None) -> Path:
+    """Resolve a stored download_root (project-relative POSIX or absolute) to a local Path."""
+    if not raw_path or not str(raw_path).strip():
+        return DEFAULT_DOWNLOAD_ROOT
+
+    raw_str = str(raw_path).strip()
+
+    # Handle legacy Windows drive-letter paths when running on Linux
+    if sys.platform != "win32" and WINDOWS_ABS_PATH_RE.match(raw_str):
+        rel_part = WINDOWS_ABS_PATH_RE.sub("", raw_str).replace("\\", "/")
+        parts = [p for p in rel_part.split("/") if p]
+        return _find_case_insensitive_path(_DRIVE_ROOT, parts)
+
+    p = Path(raw_str).expanduser()
+    if p.is_absolute():
+        return p
+    return (PROJECT_ROOT / p).resolve()
+
+
+def format_download_root_for_config(path: str | Path) -> str:
+    """Format a download root path relative to PROJECT_ROOT with POSIX slashes when on the same drive."""
+    target = resolve_download_root(path).resolve()
+    try:
+        rel = os.path.relpath(target, PROJECT_ROOT.resolve())
+        return Path(rel).as_posix()
+    except ValueError:
+        return str(target)
 
 RESERVED_WINDOWS_NAMES = {
     "CON", "PRN", "AUX", "NUL",
@@ -48,7 +126,7 @@ def to_windows_long_path(path: Path | str) -> str:
 
 
 class ConfigManager:
-    """Manages all app configurations, caches, favorites, and histories in D:/tgd_data."""
+    """Manages all app configurations, caches, favorites, and histories in tgd_data."""
 
     def __init__(self, data_dir: Path | None = None) -> None:
         self.data_dir = data_dir or DEFAULT_DATA_DIR
@@ -82,7 +160,7 @@ class ConfigManager:
             try:
                 d.mkdir(parents=True, exist_ok=True)
             except Exception as e:
-                # If D: is not available, fallback to local directory as ultimate safeguard
+                # If shared drive is not available, fallback to local directory as ultimate safeguard
                 if not d.exists():
                     fallback = Path.cwd() / "tgd_data"
                     fallback.mkdir(parents=True, exist_ok=True)
@@ -127,9 +205,7 @@ class ConfigManager:
             temp_file = file_path.with_suffix(f".tmp_{int(time.time()*1000)}")
             with open(temp_file, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
-            if file_path.exists():
-                file_path.unlink()
-            temp_file.rename(file_path)
+            temp_file.replace(file_path)
             return True
         except Exception as e:
             logger = logging.getLogger("tgd")
@@ -139,7 +215,7 @@ class ConfigManager:
     # --- Config ---
     def get_config(self) -> dict[str, Any]:
         default = {
-            "download_root": str(DEFAULT_DOWNLOAD_ROOT),
+            "download_root": DEFAULT_DOWNLOAD_ROOT_REL,
             "last_namespace": "default",
             "auto_backup": True,
             "last_backup_date": "",
@@ -149,6 +225,11 @@ class ConfigManager:
         if not isinstance(data, dict):
             return default
         return {**default, **data}
+
+    def get_download_root(self) -> Path:
+        """Return the resolved local Path for the configured download_root."""
+        cfg = self.get_config()
+        return resolve_download_root(cfg.get("download_root", DEFAULT_DOWNLOAD_ROOT_REL))
 
     def update_config(self, **kwargs: Any) -> None:
         cfg = self.get_config()

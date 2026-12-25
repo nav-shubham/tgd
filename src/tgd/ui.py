@@ -12,7 +12,7 @@ from rich.console import Console
 from tgd.accounts import AccountManager
 from tgd.backup_manager import BackupManager
 from tgd.channel_manager import ChannelManager
-from tgd.config import ConfigManager
+from tgd.config import ConfigManager, format_download_root_for_config
 from tgd.doctor import run_doctor
 from tgd.download_flow import DownloadFlow
 from tgd.tdl_client import ChatInfo, TdlClient, TdlError
@@ -249,9 +249,13 @@ class TerminalMenu:
             print("\nRetrying...")
             # For each failed item, attempt redownload
             # In tdl, repeating the last job with --continue retries failed files
-            cfg = self.config_manager.get_config()
-            dest_dir = Path(cfg.get("download_root", "D:/Downloads/Telegram"))
-            cmd_args = [self.tdl_client.tdl_bin, "dl", "-n", namespace, "--continue", "-d", str(dest_dir)]
+            dest_dir = self.config_manager.get_download_root()
+            cmd_args = self.tdl_client.build_dl_command(
+                dest_dir=dest_dir,
+                namespace=namespace,
+                skip_same=True,
+                resume=True,
+            )
             summary = self.tdl_client.download_stream(cmd_args, namespace=namespace)
             if summary.failed == 0:
                 self.config_manager.clear_failed_downloads()
@@ -282,12 +286,14 @@ class TerminalMenu:
             if choice == "b" or not choice:
                 return
             elif choice == "1":
-                new_root = input(f"Enter new download folder path [current={cfg.get('download_root')}]: ").strip()
+                current_resolved = self.config_manager.get_download_root()
+                new_root = input(f"Enter new download folder path [current={current_resolved}]: ").strip()
                 if new_root:
-                    p = Path(new_root)
+                    p = Path(new_root).expanduser()
                     p.mkdir(parents=True, exist_ok=True)
-                    self.config_manager.update_config(download_root=str(p))
-                    print("Download folder updated!")
+                    stored = format_download_root_for_config(p)
+                    self.config_manager.update_config(download_root=stored)
+                    print(f"Download folder updated! (stored as: {stored})")
                     time.sleep(0.5)
             elif choice == "2":
                 run_doctor(self.tdl_client, self.account_manager, self.config_manager)
@@ -311,7 +317,8 @@ class TerminalMenu:
 
         old_favs = self.channel_manager.check_old_wrapper_favorites()
         if old_favs:
-            print("\nFound saved channels from earlier tdl wrapper in D:/PythonTools/tdl.")
+            old_dir = Path(__file__).resolve().parents[3] / "tdl"
+            print(f"\nFound saved channels from earlier tdl wrapper in {old_dir}.")
             imp = input(f"Import {len(old_favs)} favorite channels into tgd? [Y/n]: ").strip().lower()
             if imp in {"", "y", "yes"}:
                 for f in old_favs:
@@ -322,7 +329,8 @@ class TerminalMenu:
     def _import_old_wrapper_favorites(self) -> None:
         old_favs = self.channel_manager.check_old_wrapper_favorites()
         if not old_favs:
-            print("\nNo saved channels found in D:/PythonTools/tdl.")
+            old_dir = Path(__file__).resolve().parents[3] / "tdl"
+            print(f"\nNo saved channels found in {old_dir}.")
             input("\nPress Enter to return...")
             return
 

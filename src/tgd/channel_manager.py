@@ -210,7 +210,7 @@ class ChannelManager:
 
     def check_old_wrapper_favorites(self) -> list[dict[str, Any]]:
         """Check if earlier tdl wrapper exists and has saved favorite channels."""
-        old_data = Path("D:/PythonTools/tdl/data")
+        old_data = Path(__file__).resolve().parents[3] / "tdl" / "data"
         found: list[dict[str, Any]] = []
         if old_data.is_dir():
             # Check presets or accounts or jobs

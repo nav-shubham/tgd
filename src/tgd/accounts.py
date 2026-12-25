@@ -12,6 +12,29 @@ from tgd.config import ConfigManager
 from tgd.tdl_client import TdlClient, TdlError
 
 
+def detect_telegram_desktop_dir(home: Path | None = None) -> Path | None:
+    """Detect Telegram Desktop data directory on Linux.
+
+    Checks standard install path, Flatpak, then Snap.
+    Returns None on Windows so tdl uses its built-in auto-detection.
+    """
+    if sys.platform == "win32":
+        return None
+    base = home or Path.home()
+    candidates = [
+        base / ".local" / "share" / "TelegramDesktop",
+        base / ".var" / "app" / "org.telegram.desktop" / "data" / "TelegramDesktop",
+        base / "snap" / "telegram-desktop" / "current" / ".local" / "share" / "TelegramDesktop",
+    ]
+    for candidate in candidates:
+        if (candidate / "tdata").is_dir():
+            return candidate
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return None
+
+
 class AccountManager:
     """Manages Telegram account namespaces configured in tdl."""
 
@@ -21,9 +44,7 @@ class AccountManager:
         self.tdl_data_dir = self._detect_tdl_storage_path()
 
     def _detect_tdl_storage_path(self) -> Path:
-        user_profile = os.environ.get("USERPROFILE", "")
-        p = Path(user_profile) / ".tdl" / "data"
-        return p
+        return self.tdl_client.storage_dir
 
     def list_namespaces(self) -> list[str]:
         """Detect all existing namespaces in tdl storage."""
@@ -56,11 +77,21 @@ class AccountManager:
     def set_active_namespace(self, namespace: str) -> None:
         self.config_manager.update_config(last_namespace=namespace)
 
-    def interactive_login(self, namespace: str, mode: str = "desktop", passcode: str = "") -> bool:
-        """Run interactive tdl login."""
-        cmd = [self.tdl_client.tdl_bin, "login", "-n", namespace, "-T", mode]
-        if passcode and mode == "desktop":
-            cmd.extend(["-p", passcode])
+    def interactive_login(
+        self,
+        namespace: str,
+        mode: str = "desktop",
+        passcode: str = "",
+        desktop_path: Path | str | None = None,
+    ) -> bool:
+        """Run interactive tdl login using per-OS bolt storage."""
+        cmd = [self.tdl_client.tdl_bin] + self.tdl_client.storage_args() + ["login", "-n", namespace, "-T", mode]
+        if mode == "desktop":
+            chosen_desktop = Path(desktop_path) if desktop_path else detect_telegram_desktop_dir()
+            if chosen_desktop:
+                cmd.extend(["-d", str(chosen_desktop)])
+            if passcode:
+                cmd.extend(["-p", passcode])
 
         print(f"\nRunning: {' '.join(cmd)}")
         print("Please follow any prompt instructions below (press Ctrl+C to cancel):\n")

@@ -12,7 +12,7 @@ from rich.console import Console
 from rich.table import Table
 
 from tgd.accounts import AccountManager
-from tgd.config import ConfigManager
+from tgd.config import ConfigManager, is_on_shared_drive
 from tgd.tdl_client import TdlClient
 
 console = Console()
@@ -66,16 +66,16 @@ def run_doctor(
             "Run 'a' to login or switch account",
         )
 
-    # 3. Primary Data Folder (strictly D:)
+    # 3. Primary Data Folder (on the shared drive)
     data_dir = config_manager.data_dir
-    if data_dir.is_dir() and str(data_dir).upper().startswith("D:"):
+    if data_dir.is_dir() and is_on_shared_drive(data_dir):
         table.add_row("tgd Data Folder", "[green]OK[/green]", str(data_dir), "")
     elif data_dir.is_dir():
         table.add_row(
             "tgd Data Folder",
             "[yellow]WARN[/yellow]",
-            f"{data_dir} (Not on D: drive)",
-            "Configured outside D: drive",
+            f"{data_dir} (Not on shared drive)",
+            "Configured outside the shared drive",
         )
     else:
         all_passed = False
@@ -83,7 +83,28 @@ def run_doctor(
             "tgd Data Folder",
             "[red]FAIL[/red]",
             f"{data_dir} missing",
-            "Ensure D: drive is accessible",
+            "Ensure the shared drive is mounted and accessible",
+        )
+
+    # 3b. Shared Download Root
+    cfg = config_manager.get_config()
+    raw_dl_root = cfg.get("download_root", "")
+    resolved_dl_root = config_manager.get_download_root()
+    if resolved_dl_root.is_dir() and is_on_shared_drive(resolved_dl_root):
+        table.add_row("Download Root", "[green]OK[/green]", f"{resolved_dl_root} ({raw_dl_root})", "")
+    elif is_on_shared_drive(resolved_dl_root):
+        table.add_row(
+            "Download Root",
+            "[yellow]PENDING[/yellow]",
+            f"{resolved_dl_root} ({raw_dl_root})",
+            "Will be created on first download",
+        )
+    else:
+        table.add_row(
+            "Download Root",
+            "[yellow]WARN[/yellow]",
+            f"{resolved_dl_root} (Not on shared drive)",
+            "Move download_root to a path on the shared drive",
         )
 
     # 4. Channel Cache Status

@@ -5,7 +5,16 @@ from pathlib import Path
 import tempfile
 import pytest
 
-from tgd.config import ConfigManager, sanitize_filename, to_windows_long_path
+from tgd.config import (
+    ConfigManager,
+    PROJECT_ROOT,
+    format_download_root_for_config,
+    get_tdl_storage_dir,
+    resolve_download_root,
+    sanitize_filename,
+    to_windows_long_path,
+)
+from tgd.accounts import detect_telegram_desktop_dir
 
 
 def test_sanitize_filename() -> None:
@@ -73,3 +82,45 @@ def test_favorites_and_recents() -> None:
             assert recents[0]["id"] == 100
         finally:
             mgr.close()
+
+
+def test_download_root_relative_and_legacy_resolution() -> None:
+    rel = "../../downloads/Telegram"
+    resolved = resolve_download_root(rel)
+    assert resolved == (PROJECT_ROOT / rel).resolve()
+    assert format_download_root_for_config(resolved) == rel
+
+    # Legacy Windows path maps onto shared drive root on Linux
+    legacy = resolve_download_root(r"D:\Downloads\Telegram")
+    assert legacy.name == "Telegram"
+    assert legacy.parent.name.lower() == "downloads"
+
+
+def test_per_os_storage_dir() -> None:
+    win_dir = get_tdl_storage_dir("windows")
+    lin_dir = get_tdl_storage_dir("linux")
+    assert win_dir == PROJECT_ROOT / "data" / "tdl" / "windows"
+    assert lin_dir == PROJECT_ROOT / "data" / "tdl" / "linux"
+
+
+def test_detect_telegram_desktop_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import tgd.accounts as accounts_mod
+
+    monkeypatch.setattr(accounts_mod.sys, "platform", "linux")
+    # None when nothing exists
+    assert detect_telegram_desktop_dir(home=tmp_path) is None
+
+    # Snap detected if only snap exists
+    snap_dir = tmp_path / "snap" / "telegram-desktop" / "current" / ".local" / "share" / "TelegramDesktop"
+    (snap_dir / "tdata").mkdir(parents=True)
+    assert detect_telegram_desktop_dir(home=tmp_path) == snap_dir
+
+    # Flatpak takes priority over Snap
+    flatpak_dir = tmp_path / ".var" / "app" / "org.telegram.desktop" / "data" / "TelegramDesktop"
+    (flatpak_dir / "tdata").mkdir(parents=True)
+    assert detect_telegram_desktop_dir(home=tmp_path) == flatpak_dir
+
+    # Standard ~/.local/share/TelegramDesktop takes highest priority
+    std_dir = tmp_path / ".local" / "share" / "TelegramDesktop"
+    (std_dir / "tdata").mkdir(parents=True)
+    assert detect_telegram_desktop_dir(home=tmp_path) == std_dir

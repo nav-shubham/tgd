@@ -96,10 +96,16 @@ def test_build_dl_command() -> None:
         resume=True,
         include_exts=["mp4", "mkv"],
     )
+    assert "--storage" in cmd
+    storage_val = cmd[cmd.index("--storage") + 1]
+    assert storage_val.startswith("type=bolt,path=")
+    assert storage_val.endswith("/data/tdl/linux") or storage_val.endswith("/data/tdl/windows")
     assert "dl" in cmd
     assert "-n" in cmd and "default" in cmd
     assert "--skip-same" in cmd
     assert "--continue" in cmd
+    assert "--template" in cmd
+    assert "filenamify" in cmd[cmd.index("--template") + 1]
     assert "-i" in cmd and "mp4,mkv" in cmd
     assert "--takeout" not in cmd
 
@@ -110,6 +116,8 @@ def test_build_dl_command() -> None:
         takeout=True,
     )
     assert "--takeout" in cmd_takeout
+    assert "--storage" in cmd_takeout
+    assert "--skip-same" in cmd_takeout
 
 
 def test_download_stream_cdn_redirect_retries_with_takeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -22,9 +22,12 @@ import threading
 import time
 from typing import Any, Callable
 
-from tgd.config import ConfigManager, sanitize_filename
+from tgd.config import ConfigManager, get_tdl_storage_dir, sanitize_filename
 
 logger = logging.getLogger("tgd")
+
+# Default tdl download filename template preserving filenamify for Windows-safe names
+FILENAME_TEMPLATE = "{{ .DialogID }}_{{ .MessageID }}_{{ filenamify .FileName }}"
 
 # Namespace concurrency locks to prevent DB collision
 _NAMESPACE_LOCKS: dict[str, threading.Lock] = {}
@@ -132,21 +135,36 @@ def parse_media_type(mime: str, filename: str) -> str:
 class TdlClient:
     """Manages interaction with the tdl binary."""
 
-    def __init__(self, config_manager: ConfigManager | None = None) -> None:
+    def __init__(self, config_manager: ConfigManager | None = None, storage_dir: Path | None = None) -> None:
         self.config_manager = config_manager or ConfigManager()
         self.tdl_bin = self._find_tdl_bin()
-        self.tdl_log_path = Path.home() / ".tdl" / "log" / "latest.log"
+        self.storage_dir = (storage_dir or get_tdl_storage_dir()).resolve()
+        self.tdl_log_path = self._find_tdl_log_path()
+
+    def _find_tdl_log_path(self) -> Path:
+        """Locate tdl's latest.log file."""
+        return Path.home() / ".tdl" / "log" / "latest.log"
+
+    def storage_args(self) -> list[str]:
+        """Return global --storage flag targeting the current OS bolt storage."""
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        return ["--storage", f"type=bolt,path={self.storage_dir.as_posix()}"]
 
     def _find_tdl_bin(self) -> str:
         found = shutil.which("tdl")
         if found:
             return found
-        # Common windows install paths
+        # Common install paths (cross-platform)
         candidates = [
-            Path(os.environ.get("USERPROFILE", "")) / ".local" / "bin" / "tdl.exe",
-            Path(os.environ.get("USERPROFILE", "")) / "go" / "bin" / "tdl.exe",
-            Path("C:/Program Files/tdl/tdl.exe"),
+            Path.home() / ".local" / "bin" / "tdl",
+            Path.home() / "go" / "bin" / "tdl",
         ]
+        if sys.platform == "win32":
+            candidates.extend([
+                Path.home() / ".local" / "bin" / "tdl.exe",
+                Path.home() / "go" / "bin" / "tdl.exe",
+                Path("C:/Program Files/tdl/tdl.exe"),
+            ])
         for c in candidates:
             if c.is_file():
                 return str(c)
@@ -220,7 +238,11 @@ class TdlClient:
         # Fallback generic error
         lines = [line.strip() for line in combined.splitlines() if line.strip() and not line.startswith("WARN:")]
         clean_msg = lines[-1] if lines else "tdl command failed with unknown error."
-        return TdlError(clean_msg, fix="Check tgd logs in D:/tgd_data/logs/tgd.log for details.", raw_output=combined)
+        return TdlError(
+            clean_msg,
+            fix=f"Check tgd logs in {self.config_manager.log_file} for details.",
+            raw_output=combined,
+        )
 
     def run_command(
         self,
@@ -233,7 +255,8 @@ class TdlClient:
         """Run a tdl command safely with namespace locking, flood_wait handling, and error mapping."""
         lock = _get_namespace_lock(namespace)
         with lock:
-            full_cmd = [self.tdl_bin] + args
+            storage_prefix = [] if "--storage" in args else self.storage_args()
+            full_cmd = [self.tdl_bin] + storage_prefix + args
             cmd_str = " ".join(full_cmd)
             logger.info(f"Executing: {cmd_str}")
 
@@ -456,11 +479,14 @@ class TdlClient:
         include_exts: list[str] | None = None,
         exclude_exts: list[str] | None = None,
         takeout: bool = False,
+        template: str = FILENAME_TEMPLATE,
     ) -> list[str]:
         """Construct the exact tdl dl command line arguments."""
-        args = [self.tdl_bin, "dl", "-n", namespace]
+        args = [self.tdl_bin] + self.storage_args() + ["dl", "-n", namespace]
         if dest_dir:
             args.extend(["-d", str(dest_dir)])
+        if template:
+            args.extend(["--template", template])
         if export_file:
             args.extend(["-f", str(export_file)])
         if url:
