@@ -61,10 +61,10 @@ Remove-Item tgd.sha256
 
 ### Register with `runbox`
 ```bash
-runbox add tgd /mnt/d/PythonTools/tgd --type exec --target-windows bin/tgd.exe --target-linux bin/tgd --platforms windows,linux
-runbox install tgd
+runbox add tgd /mnt/d/PythonTools/tgd --type exec --target-windows tgd/bin/tgd.exe --target-linux tgd/bin/tgd --platforms windows,linux
+runbox info tgd
 ```
-*(On Windows: run the same `runbox add tgd D:\PythonTools\tgd ...` and `runbox install tgd` if needed to refresh the local shim.)*
+*(On Windows: run `runbox sync` or `runbox install` to refresh the local shim and desktop entry.)*
 
 ## Update
 
