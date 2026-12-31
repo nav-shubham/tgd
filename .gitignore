@@ -13,3 +13,15 @@ wheels/
 
 # Per-OS tdl session storage
 data/tdl/
+
+# Rust build artifacts and local release binaries
+target/
+bin/
+
+# Personal data, backups, sessions, and downloads
+tgd_data/
+downloads/
+*.tdl
+*.session
+*.tmp
+*.bad_*
