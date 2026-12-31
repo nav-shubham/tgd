@@ -113,7 +113,7 @@ pub fn default_data_dir_for(project_root: &Path) -> PathBuf {
             return p;
         }
     }
-    drive_root_for(project_root).join("tgd_data")
+    drive_root_for(project_root).join("ToolData").join("tgd")
 }
 
 pub fn get_tdl_storage_dir(project_root: &Path, os_name: Option<&str>) -> PathBuf {

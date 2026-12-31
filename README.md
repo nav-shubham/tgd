@@ -23,7 +23,7 @@ All `tdl` calls live exclusively in `src/tdl.rs` using `std::process::Command` w
 
 Assuming the project lives at `D:\PythonTools\tgd` (Windows) / `/mnt/d/PythonTools/tgd` (Linux):
 
-- **Config, favorites, recents, history, cache, exports, backups, logs:** `D:\tgd_data` / `/mnt/d/tgd_data` (override with `TGD_DATA_DIR`)
+- **Config, favorites, recents, history, cache, exports, backups, logs:** `D:\ToolData\tgd` / `/mnt/d/ToolData/tgd` (override with `TGD_DATA_DIR`)
 - **Per-OS `tdl` sessions (bolt DB):** `data/tdl/windows/<ns>` and `data/tdl/linux/<ns>` (override with `TGD_STORAGE_DIR`)
 - **Default downloads folder:** `D:\downloads\Telegram` / `/mnt/d/downloads/Telegram` (relative `../../downloads/Telegram` in `config.json`)
 
@@ -68,11 +68,11 @@ runbox info tgd
 
 ## Update
 
-Re-run the **Install** commands above to overwrite `bin/tgd` (Linux) and `bin/tgd.exe` (Windows) with the latest verified GitHub release. Existing `tgd_data/` files and `data/tdl/<os>/` sessions are read in place with no migration step.
+Re-run the **Install** commands above to overwrite `bin/tgd` (Linux) and `bin/tgd.exe` (Windows) with the latest verified GitHub release. Existing `ToolData/tgd/` files and `data/tdl/<os>/` sessions are read in place with no migration step.
 
 ## Restore After OS Format
 
-Because `tgd_data/` (config, favorites, recents, channel history, backups) and `data/tdl/<os>/` live on the shared drive (`D:` / `/mnt/d`):
+Because `ToolData/tgd/` (config, favorites, recents, channel history, backups) and `data/tdl/<os>/` live on the shared drive (`D:` / `/mnt/d`):
 
 1. Reinstall `tdl` and add it to `PATH`.
 2. Reinstall `runbox` (if not already present) and run `runbox sync` / `runbox install tgd`.
@@ -80,7 +80,7 @@ Because `tgd_data/` (config, favorites, recents, channel history, backups) and `
 4. Run `tgd --doctor` to verify `tdl`, storage, data folder, download root, cache, and backups.
 5. **If your `tdl` session DB is intact:** you're done — no re-login required!
 6. **If a session DB is missing or expired:**
-   - Open `tgd` -> `[s] Settings` -> `4) Restore After PC Format` to recover from the newest `backup_<ns>_*.tdl` archive in `tgd_data/backups/`.
+   - Open `tgd` -> `[s] Settings` -> `4) Restore After PC Format` to recover from the newest `backup_<ns>_*.tdl` archive in `ToolData/tgd/backups/`.
    - Or open `[a] Switch account / login` -> `Login to a new account` to authorize again.
 
 ## Rollback to Python Version
